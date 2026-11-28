@@ -11,7 +11,11 @@ A Python script that downloads serialized novels from online catalogs, stitches
 multi-page chapters automatically, strips advertisements and unrelated links,
 and merges the chosen chapters into a single `.txt` file.
 
-**v0.2** targets one site. **v0.3** works on *any* novel site and is much faster.
+Current version: **v0.5**. Iteration history: v0.1 single-site attempt → v0.2
+CAPTCHA + content cleaning → v0.3 any novel site + parallel download → v0.4
+chapters beyond the default range → v0.5 crypto dependency tolerance.
+See [development-log.md](development-log.md) for details, and
+[DOWNLOAD-GUIDE.md](DOWNLOAD-GUIDE.md) for the step-by-step download procedure.
 
 ### Features
 - **Chapters beyond the default range**: many sites' catalog pages list only the
@@ -68,6 +72,7 @@ python novel_download.py --url ... --resume                     # skip chapters 
 | `--start` / `--end` / `--all` | chapter range (default 1–100) / all chapters |
 | `--all-pages` | follow catalog "下一页" pages |
 | `--no-range-api` | do not fetch chapters behind a range dropdown |
+| `-V` / `--version` | print version (currently 0.5.0) |
 | `--by-order` | select by catalog position instead of chapter number |
 | `--workers N` | parallel threads, 1–16 (default 6) |
 | `--delay S` | initial per-thread request interval (default 0.8 s, adapts) |
@@ -93,7 +98,10 @@ python -m unittest discover -s tests -v
 从小说目录页抓取章节，自动拼接多页章节、过滤广告与无关链接，
 把指定章节合并成一个 TXT 文件。
 
-**v0.2** 只能抓一个固定站点；**v0.3** 支持任意小说站，并大幅提速。
+当前版本：**v0.5**。迭代历程：v0.1 单站尝试 → v0.2 验证码与正文净化 →
+v0.3 任意小说站 + 并发提速 → v0.4 突破默认章节区间 → v0.5 加密依赖容错。
+详见 [development-log.md](development-log.md)；
+**标准下载步骤见 [DOWNLOAD-GUIDE.md](DOWNLOAD-GUIDE.md)。**
 
 ### 功能
 - **下载默认区间之外的章节**：很多小说站的目录页只列出前 100 章，其余章节由
@@ -144,6 +152,7 @@ python novel_download.py --url ... --resume                     # 跳过已保�
 | `--start` / `--end` / `--all` | 章节区间（默认 1–100）/ 全部章节 |
 | `--all-pages` | 跟随目录页「下一页」 |
 | `--no-range-api` | 不抓取分章下拉菜单后的章节 |
+| `-V` / `--version` | 显示版本号（当前 0.5.0） |
 | `--by-order` | 按目录顺序取章（默认按章号） |
 | `--workers N` | 并发线程数，1–16（默认 6） |
 | `--delay S` | 每线程初始请求间隔（默认 0.8 秒，自动调整） |
@@ -166,10 +175,10 @@ python novel_download.py --url ... --resume                     # 跳过已保�
 | 文件 | 作用 |
 | --- | --- |
 | `novel_download.py` | 主流程：HTTP、验证码、目录/章节调度、TXT 输出 |
-| `chapter_api.py` | 分章下拉菜单 + 加密章节列表接口 |
-| `site_adapter.py` | v0.31：通用目录与正文识别（纯函数，可单独测试） |
-| `concurrency.py` | v0.32：线程池执行器 + 自适应限速器 |
-| `page_cache.py` | v0.32：页面磁盘缓存 |
+| `chapter_api.py` | v0.4 引入：分章下拉菜单 + 加密接口（v0.5 多后端） |
+| `site_adapter.py` | v0.31 引入：通用目录与正文识别（纯函数，可单独测试） |
+| `concurrency.py` | v0.32 引入：线程池执行器 + 自适应限速器 |
+| `page_cache.py` | v0.32 引入：页面磁盘缓存 |
 
 ### 分章区间接口说明
 - 脚本内置了目标站的加密接口配置（密钥/IV 来自站点自身前端 JS 的 `AESCrypt`）。
