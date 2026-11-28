@@ -1,20 +1,33 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""小说章节下载器 / Novel chapter downloader (v0.3).
+"""小说章节下载器 / Novel chapter downloader (v0.5).
 
 从小说目录页抓取章节，自动拼接多页章节、过滤广告与无关链接，
 合并为一个 TXT 文件。
 
-v0.31 —— 支持任意小说站
-    新增 --url 参数：传入任意小说站的目录页网址即可。目录与正文不再依赖
-    某个站点写死的选择器，而是用「多模板候选 + 结构启发式」自动识别
-    （见 site_adapter.py），并支持目录页分页（--all-pages）。
+版本迭代（详见 development-log.md）：
+    v0.1  单站抓取（无法运行）
+    v0.2  GoEdge WAF 验证码交互、正文净化、原子写入
 
-v0.32 —— 提速
-    - 多线程并发下载章节（--workers，默认 6）；
-    - 自适应限速：遇到 429/503 或验证码时自动拉长请求间隔，恢复后再加速
-      （见 concurrency.py）；
-    - 可选的页面磁盘缓存（--cache-dir），重跑/续传直接命中，避免重复请求。
+    v0.31 支持任意小说站
+        新增 --url 参数：传入任意小说站的目录页网址即可。目录与正文不再依赖
+        某个站点写死的选择器，而是用「多模板候选 + 结构启发式」自动识别
+        （见 site_adapter.py），并支持目录页分页（--all-pages）。
+
+    v0.32 提速
+        - 多线程并发下载章节（--workers，默认 6）；
+        - 自适应限速：遇到 429/503 或验证码时自动拉长请求间隔，恢复后再加速
+          （见 concurrency.py）；
+        - 可选的页面磁盘缓存（--cache-dir），重跑/续传直接命中，避免重复请求。
+
+    v0.4  突破默认区间
+        站点目录页常只列出前 100 章，其余章节由「1-100 / 101-200」下拉菜单
+        通过加密接口异步加载（见 chapter_api.py）。脚本自动识别并抓取全部区间。
+
+    v0.5  加密依赖容错
+        AES 加密支持多后端（pycryptodome → cryptography → 内置纯 Python），
+        无第三方加密库也能正常下载；分章接口取不到章节时明确报错（退出码 7），
+        不再静默降级为「只下载默认区间却返回成功」。
 
 用法：
     python novel_download.py                                  # 内置目标站，第 1-100 章
@@ -26,7 +39,8 @@ v0.32 —— 提速
     python novel_download.py --url ... --workers 8 --cache-dir .novel_cache
 
 依赖：requests、beautifulsoup4（见 requirements.txt）
-可选：Pillow（终端内显示验证码更清晰，非必需）
+可选：pycryptodome（加密加速，不装则自动使用内置纯 Python 实现）
+       Pillow（终端内显示验证码更清晰，非必需）
 """
 
 from __future__ import annotations
@@ -74,14 +88,16 @@ from concurrency import RateLimiter, run_ordered
 from page_cache import PageCache
 from site_adapter import (
     CHAPTER_TITLE_RE,
+    NAV_LINE_RE,
+    URL_LINE_RE,
     extract_next_page,
-    is_ad_line,
     page_chapter_title,
 )
 
 # ---------------------------------------------------------------------------
 # 配置
 # ---------------------------------------------------------------------------
+VERSION = "0.5.0"                # 应用版本（见 development-log.md）
 BASE_URL = "https://www.shuhaoxs.com"
 INDEX_URL = f"{BASE_URL}/book/t0yp00p.html"
 DEFAULT_OUTPUT = "小说_1-100章.txt"
@@ -1309,8 +1325,14 @@ def parse_existing_txt(path: Path) -> dict[str, str]:
         if pending is not None:
             if stripped:
                 if pending_is_heading:
-                    flush()
-                    current, buffer = pending, []
+                    # 正文首行常常就是章节标题本身（与章标题同名），
+                    # 此时它属于当前章节的正文，不能当成新章节的开头。
+                    same_as_current = current is not None and _same_chapter_title(pending, current)
+                    if same_as_current:
+                        buffer.append(pending)
+                    else:
+                        flush()
+                        current, buffer = pending, []
                 elif current is not None:
                     buffer.append(pending)
                 # 标题行本身也要写入正文，避免续传后标题丢失
@@ -1341,6 +1363,24 @@ def parse_existing_txt(path: Path) -> dict[str, str]:
     return result
 
 
+def strip_title_suffix(title: str) -> str:
+    """去掉标题里的站点附加标记，如「[免费]」「(VIP)」「【求月票！】」之外的尾部方括号。"""
+    return re.sub(r"\s*[\[（(]\s*(?:免费|VIP|vip|完结)\s*[\]）)]\s*$", "", title.strip()).strip()
+
+
+def _same_chapter_title(a: str, b: str) -> bool:
+    """判断两个标题行是否指同一章（忽略「[免费]」等附加标记）。"""
+    ka = chapter_key(strip_title_suffix(a))
+    kb = chapter_key(strip_title_suffix(b))
+    if ka == kb:
+        return True
+    # 章号相同、且一方标题是另一方的前缀（正文首行常省略附加说明）
+    na, nb = chapter_number(a), chapter_number(b)
+    if na is not None and na == nb:
+        return ka.startswith(kb) or kb.startswith(ka) or len(ka) == 0 or len(kb) == 0
+    return False
+
+
 def is_chapter_heading(line: str) -> bool:
     """判断输出文件中的一行是否为章节标题。
 
@@ -1348,12 +1388,14 @@ def is_chapter_heading(line: str) -> bool:
     **较短的整行**视为标题；正文段落一般远长于标题，不受影响。
     """
     stripped = line.strip()
-    if not stripped or len(stripped) > 60 or not CHAPTER_TITLE_RE.match(stripped):
+    if not stripped or len(stripped) > 60:
         return False
-    # 「正文」「楔子」等前缀的正文句子不应被当成标题
-    if re.match(r"^\s*(?:正文|楔子|序章|序言|前言|引子)\s*$", stripped):
+    if not CHAPTER_TITLE_RE.match(stripped):
         return False
-    return not is_ad_line(stripped)
+    # 导航/网址类行永远不是标题
+    if NAV_LINE_RE.search(stripped) or URL_LINE_RE.match(stripped):
+        return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1390,7 +1432,7 @@ def preflight_check(*, need_crypto: bool) -> str | None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="从小说站点抓取章节并合并为 TXT 文件（v0.3：任意小说站 + 并发下载）。",
+        description=f"从小说站点抓取章节并合并为 TXT 文件（v{VERSION}：任意小说站 + 并发下载 + 分章区间）。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "示例：\n"
@@ -1418,6 +1460,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resume", action="store_true", help="断点续传：跳过输出文件中已有正文的章节")
     parser.add_argument("--ignore-robots", action="store_true", help="忽略 robots.txt 限制")
     parser.add_argument("--base-url", default=None, help="站点根地址（若 --url 未给出时的默认站，测试用）")
+    parser.add_argument("-V", "--version", action="version", version=f"novel_download {VERSION}")
     parser.add_argument("-v", "--verbose", action="store_true", help="输出调试日志")
     return parser
 

@@ -29,6 +29,30 @@ import site_adapter  # noqa: E402
 from mock_server import start_in_thread  # noqa: E402
 
 
+class VersionMarkerTests(unittest.TestCase):
+    """版本标记一致性：防止代码里的版本号与文档/CLI 不同步。"""
+
+    def test_version_constant(self):
+        self.assertRegex(nd.VERSION, r"^\d+\.\d+\.\d+$")
+        self.assertEqual(nd.VERSION.split(".")[0], "0")
+
+    def test_version_in_module_docstring(self):
+        major_minor = ".".join(nd.VERSION.split(".")[:2])   # 0.5
+        self.assertIn(f"v{major_minor}", nd.__doc__ or "")
+
+    def test_version_flag(self):
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit) as ctx:
+            nd.main(["--version"])
+        self.assertEqual(ctx.exception.code, 0)
+        self.assertIn(nd.VERSION, out.getvalue())
+
+    def test_readme_matches_version(self):
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        major_minor = ".".join(nd.VERSION.split(".")[:2])
+        self.assertIn(f"v{major_minor}", readme, "README 的当前版本应与 VERSION 一致")
+
+
 class TocParsingTests(unittest.TestCase):
     """v0.31：目录解析不依赖具体站点模板。"""
 

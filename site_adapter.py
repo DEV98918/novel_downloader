@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""通用小说站点适配器（v0.31）。
+"""通用小说站点适配器（v0.31 引入，v0.5 沿用）。
 
 目标：不依赖某个站点的固定选择器，而是用「多模板候选 + 结构启发式」
 从任意小说站的目录页和章节页中找出章节列表与正文。
@@ -25,7 +25,12 @@ from bs4 import BeautifulSoup, Tag
 
 # 「第X章 / 第X节 / 第X回 / 第X卷」，数字可以是阿拉伯数字或中文数字
 CHAPTER_TITLE_RE = re.compile(
-    r"^\s*(?:第[0-9零〇一二两三四五六七八九十百千万]+[章节回卷]|正文|楔子|序章|序言|前言|引子|尾声|番外)"
+    r"^\s*(?:"
+    # 「第X章/节/回/卷」：章号后必须紧跟单位，避免误伤正文句子
+    r"第[0-9零〇一二两三四五六七八九十百千万]+[章节回卷]"
+    # 无章号的特殊章节：只有单独成行或后接空白时才可能是标题
+    r"|(?:正文|楔子|序章|序言|前言|引子|尾声|番外)(?:\s|$)"
+    r")"
 )
 
 # 目录页常见容器（按优先级）；命中多个时取章节链接最多的
@@ -54,6 +59,10 @@ TOC_SELECTORS = (
 
 # 正文容器常见选择器（按优先级）
 CONTENT_SELECTORS = (
+    "#readPanel",
+    ".readChapterAppendBody",
+    "#showReading",
+    "#readcontent",
     "#content",
     "#chaptercontent",
     "#chapter-content",
@@ -91,6 +100,11 @@ DROP_TAGS = (
     "audio", "video", "object", "embed", "link", "meta", "template",
 )
 DROP_SELECTORS = (
+    # 付费/订阅提示块：正文到此为止，下面不应混入「价格/购买」之类文字
+    ".orderBox", ".order-box", ".order_list", ".showBooking",
+    "#vipPanel", "#vipBox", ".vipPanel", ".vipBox",
+    # 章节元信息（分卷名、字数、更新时间、作者），不属于正文
+    ".book_title", ".chapterSplitLine", "#chapterName", "#chapterNum",
     ".read-inline-img", ".ad", ".ads", ".advert", ".advertisement",
     ".adsbygoogle", ".gg", ".gg200x300", ".bdshare", ".share", ".bottem",
     ".page_chapter", ".report", ".readfoot", ".foot", ".footer",

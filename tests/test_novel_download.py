@@ -128,6 +128,36 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(nd.chapter_number("第一百零五章 结局"), 105)
         self.assertIsNone(nd.chapter_number("序章"))
 
+    def test_heading_with_promo_words_is_not_an_ad(self):
+        """章节标题里带「求月票」等推广词时，不能被当作广告行丢弃。
+
+        回归：曾导致 --resume 读入时整章标题行被跳过，写回后内容错位、章节重复。
+        """
+        for title in (
+            "第376章 宣判！【求月票！】 [免费]",
+            "第100章 开庭！辩论！",
+            "第12章 起点",
+        ):
+            self.assertTrue(nd.is_chapter_heading(title), title)
+        # 真正的导航行仍然要排除
+        for junk in ("上一章", "返回目录", "www.example.com", "http://x.com/a"):
+            self.assertFalse(nd.is_chapter_heading(junk), junk)
+
+    def test_parse_handles_body_repeating_title(self):
+        """正文首行与章标题同名时，不能被拆成两章。"""
+        ordered = [
+            (1, "第376章 宣判！【求月票！】 [免费]", "第376章 宣判！【求月票！】\n正文一"),
+            (2, "第377章 新的开始 [免费]", "普通正文二"),
+        ]
+        text = nd.format_book("t", ordered, 1, 2)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "x.txt"
+            path.write_text(text, encoding="utf-8")
+            parsed = nd.parse_existing_txt(path)
+        self.assertEqual(len(parsed), 2, f"应解析出 2 章，实际 {len(parsed)}：{list(parsed)}")
+        self.assertIn("正文一", parsed["第376章宣判！【求月票！】[免费]"])
+        self.assertEqual(parsed["第377章新的开始[免费]"], "普通正文二")
+
     def test_format_and_parse_roundtrip(self):
         ordered = [(1, "第一章 A", "正文一"), (2, "第二章 B", "正文二")]
         text = nd.format_book("小说 1-100章", ordered, 1, 2)
